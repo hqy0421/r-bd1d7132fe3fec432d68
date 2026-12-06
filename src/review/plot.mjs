@@ -46,6 +46,13 @@ export function drawTrace(canvas, beats, track, focus, playTime) {
     if (beat.number === 1 || width > 470) ctx.fillText(beat.start.toFixed(1), at + 2, height - 9);
   });
 
+  // Windows with insufficient octave evidence are not scored; mark where they
+  // are so a gap in the trace is not mistaken for silence.
+  ctx.fillStyle = "#8d9b94";
+  for (const frame of track) {
+    if (frame.voicing === "uncertain") ctx.fillRect(x(frame.time) - 1, bottom - 5, 2, 5);
+  }
+
   let previous = null;
   for (const frame of track) {
     if (frame.cents === null) {

@@ -18,7 +18,11 @@ export const phrases = [
     notes: [55, 57, 59, 62, null, 55],
     takes: [
       { id: "tide-first", name: "第一遍", recordedA4: 438, offsets: [-12, 22, 8, -31, null, 2], silent: [2] },
-      { id: "tide-second", name: "第二遍", recordedA4: 438, offsets: [-5, 12, 4, -8, null, 3] }
+      { id: "tide-second", name: "第二遍", recordedA4: 438, offsets: [-5, 12, 4, -8, null, 3] },
+      {
+        id: "tide-third", name: "第三遍", recordedA4: 438, offsets: [-9, 11, 4, 1200, null, 6],
+        weakFundamental: [0, 5], faintFundamental: [2]
+      }
     ]
   }
 ];

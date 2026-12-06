@@ -46,14 +46,70 @@ export function estimatePitch(samples, sampleRate, { minHz = 100, maxHz = 750 } 
   return null;
 }
 
+// Equivalent sine amplitude of one frequency component: heterodyne the
+// window at hz and scale by the Hann window's coherent gain.
+function componentAmplitude(samples, sampleRate, hz) {
+  let cosine = 0;
+  let sine = 0;
+  let gain = 0;
+  for (let index = 0; index < samples.length; index++) {
+    const weight = 0.5 - 0.5 * Math.cos(2 * Math.PI * index / (samples.length - 1));
+    const phase = 2 * Math.PI * hz * index / sampleRate;
+    cosine += samples[index] * weight * Math.cos(phase);
+    sine += samples[index] * weight * Math.sin(phase);
+    gain += weight;
+  }
+  return 2 * Math.hypot(cosine, sine) / gain;
+}
+
+// A low note whose second harmonic outweighs its fundamental still carries a
+// real component at half the detected frequency; a genuine octave leap does
+// not. The absolute amplitude floor keeps fade-edge splatter and background
+// noise from posing as a faint fundamental.
+export const subOctavePresent = { ratio: 0.14, amplitude: 0.012 };
+export const subOctaveAbsentRatio = 0.04;
+
+export function subOctaveEvidence(samples, sampleRate, hz) {
+  const main = componentAmplitude(samples, sampleRate, hz);
+  const sub = componentAmplitude(samples, sampleRate, hz / 2);
+  return { main, sub, ratio: main > 0 ? sub / main : 0 };
+}
+
+// Decide what the window actually sounds like before scoring it. A confirmed
+// sub-octave fundamental means the detector doubled the true pitch, so judge
+// it at the sub-octave, re-estimated in a narrow band around half the
+// detected frequency. Ambiguous evidence is marked uncertain instead of being
+// counted as stable voicing.
+function judgeWindow(samples, sampleRate, estimate) {
+  if (!estimate) {
+    return { hz: null, rawHz: null, confidence: 0, voicing: "unvoiced", corrected: false };
+  }
+  const { sub, ratio } = subOctaveEvidence(samples, sampleRate, estimate.hz);
+  if (ratio >= subOctavePresent.ratio && sub >= subOctavePresent.amplitude) {
+    const band = { minHz: estimate.hz / 2 * 0.94, maxHz: estimate.hz / 2 * 1.06 };
+    const narrowed = estimatePitch(samples, sampleRate, band);
+    return {
+      hz: narrowed?.hz ?? estimate.hz / 2,
+      rawHz: estimate.hz,
+      confidence: narrowed?.confidence ?? estimate.confidence,
+      voicing: "stable",
+      corrected: true
+    };
+  }
+  if (ratio <= subOctaveAbsentRatio) {
+    return { hz: estimate.hz, rawHz: estimate.hz, confidence: estimate.confidence, voicing: "stable", corrected: false };
+  }
+  return { hz: null, rawHz: estimate.hz, confidence: estimate.confidence, voicing: "uncertain", corrected: false };
+}
+
 export function pitchTrack({ pcm, sampleRate }, band) {
-  const window = Math.round(0.048 * sampleRate);
+  const size = Math.round(0.048 * sampleRate);
   const hop = Math.round(0.020 * sampleRate);
   const track = [];
-  for (let left = 0; left + window <= pcm.length; left += hop) {
-    const time = (left + window / 2) / sampleRate;
-    const estimate = estimatePitch(pcm.subarray(left, left + window), sampleRate, band);
-    track.push({ time, hz: estimate?.hz ?? null, confidence: estimate?.confidence ?? 0 });
+  for (let left = 0; left + size <= pcm.length; left += hop) {
+    const time = (left + size / 2) / sampleRate;
+    const slice = pcm.subarray(left, left + size);
+    track.push({ time, ...judgeWindow(slice, sampleRate, estimatePitch(slice, sampleRate, band)) });
   }
   return track;
 }
@@ -67,7 +123,7 @@ export function calibrate(signal) {
 }
 
 export function gradeTake(signal, score) {
-  const beats = score.map(beat => ({ ...beat, frames: 0, voiced: 0, deviations: [] }));
+  const beats = score.map(beat => ({ ...beat, frames: 0, voiced: 0, uncertain: 0, corrected: 0, deviations: [] }));
   const track = pitchTrack(signal).map(frame => {
     const beat = beatAt(score, frame.time);
     const cents = frame.hz !== null && beat?.targetHz != null
@@ -77,17 +133,21 @@ export function gradeTake(signal, score) {
       const graded = beats[beat.index];
       graded.frames++;
       if (frame.hz !== null) graded.voiced++;
+      if (frame.voicing === "uncertain") graded.uncertain++;
+      if (frame.corrected) graded.corrected++;
       if (cents !== null) graded.deviations.push(cents);
     }
     return { ...frame, beat: beat?.index ?? null, cents };
   });
   return {
     track,
-    beats: beats.map(({ frames, voiced, deviations, ...beat }) => ({
+    beats: beats.map(({ frames, voiced, uncertain, corrected, deviations, ...beat }) => ({
       ...beat,
       coverage: frames ? voiced / frames : 0,
+      uncertain,
+      corrected,
       cents: deviations.length ? median(deviations) : null,
-      status: beat.targetHz === null ? "rest" : deviations.length ? "voiced" : "missing"
+      status: beat.targetHz === null ? "rest" : deviations.length ? "voiced" : uncertain ? "uncertain" : "missing"
     }))
   };
 }

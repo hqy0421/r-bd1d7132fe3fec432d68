@@ -4,7 +4,8 @@ export function summarize(beats, tolerance = 15) {
   return {
     within: measured.filter(beat => Math.abs(beat.cents) <= tolerance).length,
     measured: measured.length,
-    expected: sounded.length
+    expected: sounded.length,
+    uncertain: sounded.filter(beat => beat.status === "uncertain").length
   };
 }
 
@@ -29,13 +30,14 @@ function csvCell(value) {
 export function reviewCsv(record) {
   const header = [
     "phrase", "take", "reference_a4_hz", "beat", "bar", "pulse",
-    "start_seconds", "end_seconds", "target_hz", "coverage", "cents", "status", "focus"
+    "start_seconds", "end_seconds", "target_hz", "coverage",
+    "uncertain_windows", "corrected_windows", "cents", "status", "focus"
   ];
   const rows = record.beats.map(beat => [
     record.phraseId, record.takeId, record.reference.hz.toFixed(3), beat.index + 1, beat.bar,
     beat.number, beat.start.toFixed(4), beat.end.toFixed(4),
-    beat.targetHz?.toFixed(3), beat.coverage.toFixed(3), beat.cents?.toFixed(1),
-    beat.status, beat.index === record.focusBeat ? "yes" : ""
+    beat.targetHz?.toFixed(3), beat.coverage.toFixed(3), beat.uncertain, beat.corrected,
+    beat.cents?.toFixed(1), beat.status, beat.index === record.focusBeat ? "yes" : ""
   ]);
   return [header, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

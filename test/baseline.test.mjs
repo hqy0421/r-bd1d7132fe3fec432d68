@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { beatAt, makeScore, phrases } from "../src/score/phrases.mjs";
 import { backgroundSignal, backgrounds, sampleRate, scoreSignal, takeSignal } from "../src/signals/samples.mjs";
-import { calibrate, estimatePitch, gradeTake, pitchTrack } from "../src/analysis/pitch.mjs";
+import { calibrate, estimatePitch, gradeTake, pitchTrack, subOctaveEvidence, subOctavePresent, subOctaveAbsentRatio } from "../src/analysis/pitch.mjs";
 import { compareBeats, reviewCsv, summarize } from "../src/review/results.mjs";
 import { sampleRange } from "../src/audio/transport.mjs";
 import { captureReview, readJournal, recordsKey, saveReview } from "../src/session/practice.mjs";
@@ -59,7 +59,7 @@ test("an omitted target beat is distinct from a rest and counts in the denominat
   assert.equal(beats[2].status, "missing");
   assert.equal(beats[2].coverage, 0);
   assert.equal(beats[4].status, "rest");
-  assert.deepEqual(summarize(beats), { measured: 4, expected: 5, within: 2 });
+  assert.deepEqual(summarize(beats), { measured: 4, expected: 5, within: 2, uncertain: 0 });
 });
 
 test("two takes can differ on the same beat while rests remain unpaired", () => {
@@ -69,6 +69,63 @@ test("two takes can differ on the same beat while rests remain unpaired", () => 
   const compared = compareBeats(primary, alternate);
   close(compared[1].difference, -20, 4);
   assert.equal(compared[3].difference, null);
+});
+
+test("sub-octave evidence separates a weak fundamental from a genuine octave", () => {
+  const sing = (fundamental, second) => Float32Array.from({ length: 768 }, (_, index) => {
+    const phase = 2 * Math.PI * 195 * index / sampleRate;
+    return fundamental * Math.sin(phase) + second * Math.sin(2 * phase + 0.3);
+  });
+  const weak = subOctaveEvidence(sing(0.07, 0.30), sampleRate, 390);
+  assert.ok(weak.ratio > subOctavePresent.ratio && weak.sub > subOctavePresent.amplitude);
+  const leap = subOctaveEvidence(sing(0, 0.30), sampleRate, 390);
+  assert.ok(leap.ratio < subOctaveAbsentRatio);
+});
+
+test("weak low fundamentals are judged at the sung octave while a real octave leap stays high", () => {
+  const third = tide.takes.find(take => take.id === "tide-third");
+  const score = makeScore(tide, 438);
+  const { beats, track } = gradeTake(takeSignal(tide, third), score);
+  // 二次谐波强于基频的低音拍：判回实际所唱的音，而不是检测器看到的高八度
+  close(beats[0].cents, -9, 4);
+  close(beats[5].cents, 6, 4);
+  assert.ok(beats[0].corrected > 0);
+  assert.ok(beats[5].corrected > 0);
+  assert.equal(beats[0].status, "voiced");
+  // 普通音色的拍不校正
+  close(beats[1].cents, 11, 4);
+  assert.equal(beats[1].corrected, 0);
+  // 真正跳高八度的拍：半频处没有基频成分，保持原判并记为严重偏差
+  close(beats[3].cents, 1200, 25);
+  assert.equal(beats[3].corrected, 0);
+  assert.ok(Math.abs(beats[3].cents) > 15);
+  // 校正窗口按窄带重新估计的基频给分，检测原值保留备查
+  const sungLow = score[0].targetHz * 2 ** (-9 / 1200);
+  const fixed = track.find(frame => frame.corrected);
+  close(fixed.hz, sungLow, 1.5);
+  close(fixed.rawHz, 2 * sungLow, 8);
+});
+
+test("windows with ambiguous octave evidence are marked uncertain, not stable voicing", () => {
+  const third = tide.takes.find(take => take.id === "tide-third");
+  const { beats, track } = gradeTake(takeSignal(tide, third), makeScore(tide, 438));
+  assert.equal(beats[2].status, "uncertain");
+  assert.equal(beats[2].cents, null);
+  assert.equal(beats[2].coverage, 0);
+  assert.ok(beats[2].uncertain > 0);
+  const unsure = track.filter(frame => frame.beat === 2 && frame.voicing === "uncertain");
+  assert.ok(unsure.length > 0);
+  assert.ok(unsure.every(frame => frame.hz === null && frame.rawHz !== null));
+  const summary = summarize(beats);
+  assert.equal(summary.uncertain, 1);
+  assert.equal(summary.measured, 4);
+  assert.equal(summary.expected, 5);
+  // 存疑拍在导出中同样单列，复听位置仍是实际判定的拍区间
+  const record = captureReview({ phrase: tide, take: third, reference: { hz: 438, backgroundId: "hall", frames: 40 }, focusBeat: 2, beats }, "one", 1);
+  const rows = reviewCsv(record).trimEnd().split("\r\n");
+  assert.match(rows[0], /uncertain_windows,corrected_windows/);
+  assert.match(rows[3], /^low-tide,tide-third,438\.000,3,1,3,1\.4286,2\.1429,245\.819,0\.000,[1-9]\d*,0,,uncertain,yes$/);
+  assert.match(rows[1], /^low-tide,tide-third,438\.000,1,1,1,0\.0000,0\.7143,195\.107,[\d.]+,\d+,[1-9]\d*,-\d+\.\d,voiced,$/);
 });
 
 test("guide contains calibrated target PCM and a metronome click on a rest", () => {
@@ -99,8 +156,8 @@ test("the journal reopens the captured reference, measurements and focus for exp
   assert.ok(saved.beats[1].cents < -20);
   const rows = reviewCsv(saved).trimEnd().split("\r\n");
   assert.equal(rows.length, 9);
-  assert.match(rows[2], /^willow,willow-first,442\.000,2,1,2,0\.6000,1\.2000,.*,-\d+\.\d,voiced,yes$/);
-  assert.match(rows[4], /,,0\.000,,rest,$/);
+  assert.match(rows[2], /^willow,willow-first,442\.000,2,1,2,0\.6000,1\.2000,[\d.]+,[\d.]+,\d+,\d+,-\d+\.\d,voiced,yes$/);
+  assert.match(rows[4], /,,0\.000,0,0,,rest,$/);
   map.set(recordsKey, "invalid");
   assert.throws(() => saveReview(storage, saved));
   assert.equal(map.get(recordsKey), "invalid");

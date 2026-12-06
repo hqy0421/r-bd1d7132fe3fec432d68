@@ -73,8 +73,20 @@ function renderBeatCards() {
     const title = document.createElement("small");
     title.textContent = beat.bar + "." + beat.number + " 拍 · " + beat.label;
     const value = document.createElement("strong");
-    value.textContent = beat.status === "rest" ? "休止" : beat.cents === null ? "未测得" : formatCents(beat.cents);
+    value.textContent = beat.status === "rest" ? "休止"
+      : beat.status === "uncertain" ? "存疑"
+        : beat.cents === null ? "未测得" : formatCents(beat.cents);
     button.append(title, value);
+    if ((beat.corrected ?? 0) > 0) {
+      const tag = document.createElement("small");
+      tag.textContent = "弱基频 · 按低八度判定";
+      button.append(tag);
+    }
+    if ((beat.uncertain ?? 0) > 0) {
+      const tag = document.createElement("small");
+      tag.textContent = beat.uncertain + " 个窗口证据不足";
+      button.append(tag);
+    }
     if (comparison) {
       const delta = document.createElement("small");
       delta.textContent = "两遍差值 " + formatCents(comparison[beat.index].difference);
@@ -87,7 +99,9 @@ function renderBeatCards() {
   $("selected-beat").textContent = "已选 " + beat.bar + "." + beat.number + " 拍 · " +
     beat.start.toFixed(2) + "–" + beat.end.toFixed(2) + " s · " +
     (beat.targetHz === null ? "休止拍" : "目标 " + formatHz(beat.targetHz)) +
-    " · 发声覆盖 " + Math.round(beat.coverage * 100) + "%";
+    " · 发声覆盖 " + Math.round(beat.coverage * 100) + "%" +
+    ((beat.corrected ?? 0) ? " · 弱基频校正 " + beat.corrected + " 窗口" : "") +
+    ((beat.uncertain ?? 0) ? " · 证据不足 " + beat.uncertain + " 窗口" : "");
 }
 
 function renderReview() {
@@ -107,7 +121,9 @@ function renderReview() {
   $("working-mode").textContent = state.saved ? "已保存的评分 · A4 " + formatHz(reference.hz) : "当前练习";
   $("review-title").textContent = phrase.name + " · " + take.name;
   $("summary").textContent = summary.within + "/" + summary.expected +
-    " 个目标拍在 ±15 音分内 · " + summary.measured + " 拍测得 · " + phrase.bpm + " BPM";
+    " 个目标拍在 ±15 音分内 · " + summary.measured + " 拍测得" +
+    (summary.uncertain ? " · " + summary.uncertain + " 拍证据不足" : "") +
+    " · " + phrase.bpm + " BPM";
   $("reference-value").textContent = "当前 A4 " + formatHz(state.reference.hz) +
     (state.reference.backgroundId ? " · " + state.reference.frames + " 个有效测量窗口" : " · 标准参考");
   $("compare").disabled = Boolean(state.saved);

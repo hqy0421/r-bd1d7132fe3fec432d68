@@ -32,13 +32,27 @@ export function backgroundSignal(background) {
   return { pcm, sampleRate };
 }
 
+// Per-beat timbres. "weak" keeps a real but quiet fundamental under a
+// dominant second harmonic (typical of low voices); "faint" leaves the
+// fundamental barely present, so the octave evidence stays ambiguous.
+const takeTimbres = {
+  full: [0.30, 0.10, 0.045],
+  weak: [0.07, 0.30, 0.045],
+  faint: [0.024, 0.30, 0.045]
+};
+
 export function takeSignal(phrase, take) {
   const score = makeScore(phrase, take.recordedA4);
   const pcm = new Float32Array(Math.ceil(score.at(-1).end * sampleRate));
   const noise = noiseFrom(3119 + take.id.length);
   for (let frame = 0; frame < pcm.length; frame++) pcm[frame] = 0.004 * noise();
+  const weak = new Set(take.weakFundamental ?? []);
+  const faint = new Set(take.faintFundamental ?? []);
   for (const beat of score) {
     if (beat.targetHz === null || take.silent?.includes(beat.index)) continue;
+    const [fundamental, second, third] = weak.has(beat.index) ? takeTimbres.weak
+      : faint.has(beat.index) ? takeTimbres.faint
+        : takeTimbres.full;
     const from = beat.start + 0.024;
     const to = beat.end - 0.047;
     const pitch = beat.targetHz * 2 ** (take.offsets[beat.index] / 1200);
@@ -48,8 +62,8 @@ export function takeSignal(phrase, take) {
       const vibratoCents = 6 * Math.sin(2 * Math.PI * 5 * t);
       phase += 2 * Math.PI * pitch * 2 ** (vibratoCents / 1200) / sampleRate;
       const envelope = fade(t, to - from, 0.045, 0.051);
-      pcm[frame] += envelope * (0.30 * Math.sin(phase) +
-        0.10 * Math.sin(2 * phase + 0.3) + 0.045 * Math.sin(3 * phase + 0.1));
+      pcm[frame] += envelope * (fundamental * Math.sin(phase) +
+        second * Math.sin(2 * phase + 0.3) + third * Math.sin(3 * phase + 0.1));
     }
   }
   return { pcm, sampleRate };
